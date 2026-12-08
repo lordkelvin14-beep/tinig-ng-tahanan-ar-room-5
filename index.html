@@ -137,6 +137,96 @@
         transform: scale(0.98);
       }
 
+      /* Victory Overlay */
+      #victory-overlay {
+        position: fixed;
+        inset: 0;
+        z-index: 9998;
+        background: rgba(78, 42, 20, 0.55);
+        backdrop-filter: blur(4px);
+        display: none;
+        flex-direction: column;
+        justify-content: center;
+        align-items: center;
+        gap: 18px;
+        padding: 20px;
+        box-sizing: border-box;
+        font-family: 'Montserrat', sans-serif;
+      }
+
+      #victory-overlay.active {
+        display: flex;
+      }
+
+      #victory-graphic {
+        width: 88%;
+        max-width: 360px;
+        height: auto;
+        filter: drop-shadow(0 12px 24px rgba(78, 42, 20, 0.45));
+        animation: victoryPop 0.35s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+      }
+
+      @keyframes victoryPop {
+        from { opacity: 0; transform: scale(0.82); }
+        to { opacity: 1; transform: scale(1); }
+      }
+
+      #play-again-btn {
+        background: #5B8A3C;
+        color: #FFFDF9;
+        border: 2.5px solid #4E2A14;
+        padding: 14px 28px;
+        font-size: 1.05rem;
+        font-weight: 700;
+        font-family: 'Montserrat', sans-serif;
+        border-radius: 14px;
+        cursor: pointer;
+        min-width: 200px;
+        min-height: 50px;
+        touch-action: manipulation;
+        box-shadow: 0 6px 14px rgba(78, 42, 20, 0.35);
+        transition: transform 0.12s ease, background 0.2s ease;
+      }
+
+      #play-again-btn:active {
+        background: #497030;
+        transform: scale(0.96);
+      }
+
+      /* Graphics Quality Toggle Pill */
+      #gfx-toggle-btn {
+        position: fixed;
+        top: calc(14px + env(safe-area-inset-top));
+        right: 14px;
+        z-index: 1000;
+        background: #FDE8C8;
+        color: #4E2A14;
+        border: 2px solid #D96B27;
+        padding: 8px 13px;
+        font-family: 'Montserrat', sans-serif;
+        font-weight: 700;
+        font-size: 0.82rem;
+        border-radius: 999px;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        touch-action: manipulation;
+        -webkit-tap-highlight-color: transparent;
+        box-shadow: 0 4px 10px rgba(78, 42, 20, 0.28);
+        transition: transform 0.12s ease, background 0.2s ease, color 0.2s ease, border-color 0.2s ease;
+      }
+
+      #gfx-toggle-btn:active {
+        transform: scale(0.95);
+      }
+
+      #gfx-toggle-btn.low-mode {
+        background: #4E2A14;
+        color: #FDE8C8;
+        border-color: #E8A838;
+      }
+
       /* Bottom Vocabulary Controls (Mobile-Optimized) */
       #controls-bar {
         position: fixed;
@@ -172,11 +262,17 @@
         touch-action: manipulation;
         -webkit-tap-highlight-color: transparent;
         box-shadow: 0 4px 10px rgba(78, 42, 20, 0.3);
-        transition: transform 0.12s ease, background 0.2s ease, color 0.2s ease, border-color 0.2s ease;
+        transition: transform 0.12s ease, background 0.2s ease, color 0.2s ease, border-color 0.2s ease, opacity 0.2s ease;
       }
 
-      .prop-btn:active {
+      .prop-btn:active:not(:disabled) {
         transform: scale(0.95);
+      }
+
+      .prop-btn:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+        box-shadow: none;
       }
 
       .prop-btn.unlocked {
@@ -204,6 +300,10 @@
           font-size: 0.88rem;
           gap: 8px;
           margin-bottom: 18px;
+        }
+        #gfx-toggle-btn {
+          padding: 7px 11px;
+          font-size: 0.78rem;
         }
         #controls-bar {
           gap: 7px;
@@ -250,6 +350,8 @@
       };
 
       let audioCtx = null;
+      let isPropPlaying = false;
+      let unlockedCount = 0;
 
       function playButtonNote(key) {
         const freq = NOTE_FREQS[key] || 392.00;
@@ -276,6 +378,30 @@
 
         osc.start(now);
         osc.stop(now + 0.36);
+      }
+
+      function updateButtonLocks() {
+        const buttons = document.querySelectorAll('#controls-bar .prop-btn');
+        buttons.forEach((btn, idx) => {
+          if (isPropPlaying) {
+            btn.disabled = true;
+          } else {
+            btn.disabled = idx > unlockedCount;
+          }
+        });
+      }
+
+      function showVictoryOverlay() {
+        const overlay = document.getElementById('victory-overlay');
+        if (overlay) {
+          overlay.classList.add('active');
+        }
+
+        const jingle = document.querySelector('#house-jingle');
+        if (jingle) {
+          jingle.currentTime = 0;
+          jingle.play().catch(e => console.log("Jingle playback error:", e));
+        }
       }
 
       AFRAME.registerComponent('room-controller', {
@@ -311,20 +437,47 @@
           }
         },
 
-        triggerProp: function (key) {
+        triggerProp: function (key, onComplete) {
           const cfg = PROP_CONFIG[key];
-          if (!cfg) return;
+          if (!cfg) {
+            if (onComplete) onComplete();
+            return;
+          }
 
           const mesh = this.meshes[key];
           if (mesh) {
             mesh.visible = true;
           }
 
+          let audioDone = false;
+          let animDone = false;
+          let completed = false;
+
+          const checkFinished = () => {
+            if (!completed && audioDone && animDone) {
+              completed = true;
+              if (onComplete) onComplete();
+            }
+          };
+
           // Play speech audio every time button is pressed
           const audioEl = document.querySelector(cfg.audioId);
           if (audioEl) {
             audioEl.currentTime = 0;
-            audioEl.play().catch(err => console.warn('Audio error:', err));
+            const handleAudioEnd = () => {
+              audioEl.removeEventListener('ended', handleAudioEnd);
+              audioDone = true;
+              checkFinished();
+            };
+            audioEl.addEventListener('ended', handleAudioEnd);
+            audioEl.play().catch(err => {
+              console.warn('Audio error:', err);
+              audioEl.removeEventListener('ended', handleAudioEnd);
+              audioDone = true;
+              checkFinished();
+            });
+          } else {
+            audioDone = true;
           }
 
           // Play animation ONLY once and hold on final frame (no looping, no replay)
@@ -335,21 +488,111 @@
               action.reset();
               action.setLoop(THREE.LoopOnce, 1);
               action.clampWhenFinished = true;
+
+              const handleAnimFinished = (e) => {
+                if (e.action === action) {
+                  this.mixer.removeEventListener('finished', handleAnimFinished);
+                  animDone = true;
+                  checkFinished();
+                }
+              };
+              this.mixer.addEventListener('finished', handleAnimFinished);
+
               action.play();
               this.playedOnce[key] = true;
             } else {
               console.warn(`Animation clip not found in GLB: "${cfg.clipName}"`);
+              animDone = true;
+              checkFinished();
             }
+          } else {
+            animDone = true;
+            checkFinished();
+          }
+        },
+
+        resetRoom: function () {
+          this.playedOnce = {};
+
+          Object.entries(PROP_CONFIG).forEach(([key, cfg]) => {
+            const mesh = this.meshes[key];
+            if (mesh) {
+              mesh.visible = false;
+            }
+
+            if (this.mixer && cfg.clipName) {
+              const clip = THREE.AnimationClip.findByName(this.clips, cfg.clipName);
+              if (clip) {
+                const action = this.mixer.existingAction(clip);
+                if (action) {
+                  action.stop();
+                  action.reset();
+                }
+              }
+            }
+          });
+
+          if (this.mixer) {
+            this.mixer.update(0);
           }
         }
       });
 
       function onPropButtonClick(key, btnEl) {
+        if (isPropPlaying || btnEl.disabled) return;
+
+        const buttons = Array.from(document.querySelectorAll('#controls-bar .prop-btn'));
+        const btnIndex = buttons.indexOf(btnEl);
+        if (btnIndex > unlockedCount) return;
+
+        isPropPlaying = true;
+        updateButtonLocks();
         playButtonNote(key);
+
         const roomEntity = document.querySelector('#room-model');
         if (roomEntity && roomEntity.components['room-controller']) {
-          roomEntity.components['room-controller'].triggerProp(key);
-          btnEl.classList.add('unlocked');
+          roomEntity.components['room-controller'].triggerProp(key, () => {
+            const wasNewUnlock = !btnEl.classList.contains('unlocked');
+            if (wasNewUnlock) {
+              btnEl.classList.add('unlocked');
+              unlockedCount++;
+            }
+
+            isPropPlaying = false;
+            updateButtonLocks();
+
+            if (wasNewUnlock && unlockedCount >= buttons.length) {
+              setTimeout(showVictoryOverlay, 500);
+            }
+          });
+        } else {
+          isPropPlaying = false;
+          updateButtonLocks();
+        }
+      }
+
+      function playAgain() {
+        const overlay = document.getElementById('victory-overlay');
+        if (overlay) {
+          overlay.classList.remove('active');
+        }
+
+        isPropPlaying = false;
+        unlockedCount = 0;
+
+        document.querySelectorAll('#controls-bar .prop-btn').forEach(btn => {
+          btn.classList.remove('unlocked');
+        });
+        updateButtonLocks();
+
+        document.querySelectorAll('audio').forEach(audio => {
+          audio.pause();
+          audio.currentTime = 0;
+        });
+
+        const roomEntity = document.querySelector('#room-model');
+        if (roomEntity && roomEntity.components['room-controller']) {
+          roomEntity.components['room-controller'].resetRoom();
         }
       }
 
@@ -367,6 +610,51 @@
           doorAudio.play().catch(e => console.log("Audio playback error:", e));
         }
       }
+
+      // Graphics Quality Controller ('high' vs 'low')
+      let currentGfxQuality = localStorage.getItem('tnt_gfx_quality') || 'high';
+
+      function applyGraphicsQuality(quality) {
+        const sceneEl = document.querySelector('a-scene');
+        const btn = document.getElementById('gfx-toggle-btn');
+
+        if (btn) {
+          if (quality === 'low') {
+            btn.innerHTML = '<span class="btn-emoji"></span> Graphics: Low';
+            btn.classList.add('low-mode');
+          } else {
+            btn.innerHTML = '<span class="btn-emoji"></span> Graphics: High';
+            btn.classList.remove('low-mode');
+          }
+        }
+
+        if (sceneEl && sceneEl.renderer) {
+          const renderer = sceneEl.renderer;
+          const targetDpr = quality === 'low' ? 1 : Math.min(window.devicePixelRatio || 1, 2);
+          renderer.setPixelRatio(targetDpr);
+          renderer.setSize(window.innerWidth, window.innerHeight, false);
+        }
+
+        localStorage.setItem('tnt_gfx_quality', quality);
+      }
+
+      function toggleGraphicsQuality() {
+        currentGfxQuality = currentGfxQuality === 'high' ? 'low' : 'high';
+        applyGraphicsQuality(currentGfxQuality);
+      }
+
+      document.addEventListener('DOMContentLoaded', () => {
+        updateButtonLocks();
+
+        const sceneEl = document.querySelector('a-scene');
+        if (sceneEl) {
+          if (sceneEl.hasLoaded) {
+            applyGraphicsQuality(currentGfxQuality);
+          } else {
+            sceneEl.addEventListener('loaded', () => applyGraphicsQuality(currentGfxQuality));
+          }
+        }
+      });
     </script>
   </head>
   
@@ -396,6 +684,16 @@
         <button id="start-btn" onclick="openDoors()">Buksan ang Pinto</button>
       </div>
     </div>
+
+    <!-- Victory Overlay -->
+    <div id="victory-overlay" role="dialog" aria-modal="true" aria-label="Ang Galing Mo!">
+      <img id="victory-graphic" src="./images/finish-screen.png" alt="Ang Galing Mo!" />
+      <button id="play-again-btn" onclick="playAgain()">Play Again</button>
+    </div>
+
+    <button id="gfx-toggle-btn" onclick="toggleGraphicsQuality()" aria-label="Toggle Graphics Quality">
+      <span class="btn-emoji"></span> Graphics: High
+    </button>
 
     <!-- Bottom HUD Buttons -->
     <div id="controls-bar">
@@ -432,4 +730,3 @@
     </a-scene>
   </body>
 </html>
-
